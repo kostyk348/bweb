@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 28" width="144" height="28" role="img" aria-label="deps: std + pkg">
-<rect width="144" height="28" rx="6" fill="#0d141c"/>
-<path d="M52 0 L138 0 Q144 0 144 6 L144 22 Q144 28 138 28 L52 28 Z" fill="#5fd7ff"/>
-<rect x="0.5" y="0.5" width="143" height="27" rx="5.5" fill="none" stroke="#1c2a38" stroke-width="1"/>
-<text x="26" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#e8f1f2">deps</text>
-<text x="98" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" fill="#070b10">std + pkg</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 165 28" width="165" height="28" role="img" aria-label="deps: std + pkg">
+<rect width="165" height="28" rx="6" fill="#0d141c"/>
+<path d="M73 0 L159 0 Q165 0 165 6 L165 22 Q165 28 159 28 L73 28 Z" fill="#5fd7ff"/>
+<rect x="0.5" y="0.5" width="164" height="27" rx="5.5" fill="none" stroke="#1c2a38" stroke-width="1"/>
+<g transform="translate(7 5) scale(0.28)"><g fill="none" stroke="#ff5f6d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 48 C 20 10, 44 58, 56 16"/><circle cx="8" cy="48" r="4" fill="#ff5f6d" stroke="none"/><circle cx="56" cy="16" r="4" fill="#ff5f6d" stroke="none"/><path d="M8 48 L22 22 M56 16 L44 44" stroke-dasharray="3 4" opacity="0.6"/><circle cx="22" cy="22" r="3" fill="#5fd7ff" stroke="none"/><circle cx="44" cy="44" r="3" fill="#5fd7ff" stroke="none"/></g></g>
+<text x="47" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#e8f1f2">deps</text>
+<text x="119" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" fill="#070b10">std + pkg</text>
 </svg>

@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 28" width="128" height="28" role="img" aria-label="blood: 0.0.28">
-<rect width="128" height="28" rx="6" fill="#0d141c"/>
-<path d="M60 0 L122 0 Q128 0 128 6 L128 22 Q128 28 122 28 L60 28 Z" fill="#46f2a0"/>
-<rect x="0.5" y="0.5" width="127" height="27" rx="5.5" fill="none" stroke="#1c2a38" stroke-width="1"/>
-<text x="30" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#e8f1f2">blood</text>
-<text x="94" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" fill="#070b10">0.0.28</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 149 28" width="149" height="28" role="img" aria-label="blood: 0.0.28">
+<rect width="149" height="28" rx="6" fill="#0d141c"/>
+<path d="M81 0 L143 0 Q149 0 149 6 L149 22 Q149 28 143 28 L81 28 Z" fill="#46f2a0"/>
+<rect x="0.5" y="0.5" width="148" height="27" rx="5.5" fill="none" stroke="#1c2a38" stroke-width="1"/>
+<g transform="translate(7 5) scale(0.28)"><g fill="none" stroke="#9d7bff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="32" height="32" rx="4"/><path d="M24 16 L24 8 M32 16 L32 8 M40 16 L40 8 M24 56 L24 48 M32 56 L32 48 M40 56 L40 48 M16 24 L8 24 M16 32 L8 32 M16 40 L8 40 M56 24 L48 24 M56 32 L48 32 M56 40 L48 40"/></g><rect x="26" y="26" width="12" height="12" rx="2" fill="#46f2a0"/></g>
+<text x="51" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#e8f1f2">blood</text>
+<text x="115" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" fill="#070b10">0.0.28</text>
 </svg>
