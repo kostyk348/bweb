@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 28" width="144" height="28" role="img" aria-label="deps: std + pkg">
+<rect width="144" height="28" rx="6" fill="#0d141c"/>
+<path d="M52 0 L138 0 Q144 0 144 6 L144 22 Q144 28 138 28 L52 28 Z" fill="#5fd7ff"/>
+<rect x="0.5" y="0.5" width="143" height="27" rx="5.5" fill="none" stroke="#1c2a38" stroke-width="1"/>
+<text x="26" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#e8f1f2">deps</text>
+<text x="98" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" fill="#070b10">std + pkg</text>
+</svg>

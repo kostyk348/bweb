@@ -1,3 +1,9 @@
+<p align="center"><img src="docs/icon.svg" width="88" height="88" alt="bweb icon"></p>
+
+<p align="center"><img src="docs/banner.svg" alt="bweb" width="100%"></p>
+
+<p align="center"><img src="docs/badge-blood.svg" alt="Blood 0.0.28"> <img src="docs/badge-license.svg" alt="MITPA-1.3"> <img src="docs/badge-deps.svg" alt="std + pkg"></p>
+
 # bweb
 
 **Agent web access in [Blood](https://github.com/anomalyco/blood): a CLI and an MCP server over [blood-browser](https://github.com/context-dot-dev/blood-browser)'s HTTP page API. One native binary, zero Python, zero Chromium.**

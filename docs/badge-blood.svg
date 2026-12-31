@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 28" width="128" height="28" role="img" aria-label="blood: 0.0.28">
+<rect width="128" height="28" rx="6" fill="#0d141c"/>
+<path d="M60 0 L122 0 Q128 0 128 6 L128 22 Q128 28 122 28 L60 28 Z" fill="#46f2a0"/>
+<rect x="0.5" y="0.5" width="127" height="27" rx="5.5" fill="none" stroke="#1c2a38" stroke-width="1"/>
+<text x="30" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#e8f1f2">blood</text>
+<text x="94" y="19" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" fill="#070b10">0.0.28</text>
+</svg>
