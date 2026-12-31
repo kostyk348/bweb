@@ -1,0 +1,449 @@
+/// bweb — agent web access in Blood: a CLI and MCP server over blood-browser's HTTP page API.
+namespace bweb
+
+const VERSION: str = "0.1.0"
+
+const USAGE: str = """
+bweb — agent web access in Blood (client for the blood-browser HTTP API)
+
+Usage:
+  bweb [--server URL] <command> [options]
+
+Commands:
+  md URL [--wait-for SEL] [--selector SEL] [--timeout MS]   page as clean Markdown
+  text URL ...                                              page as plain text
+  html URL ...                                              rendered HTML
+  links URL                                                 links as JSON
+  meta URL                                                  document metadata as JSON
+  extract URL --spec JSON                                   structured extract as JSON
+  eval URL --script JS                                      run JavaScript on the page
+  shot URL -o FILE [--width W] [--height H] [--full-page]   PNG screenshot to FILE
+  doctor                                                    check the server
+  mcp                                                       MCP server on stdio
+  help | --version
+
+Options:
+  --json          print the raw blood-browser JSON envelope
+  --server URL    blood-browser page service (default $$BWEB_SERVER || http://127.0.0.1:9223)
+"""
+
+/// Parsed command line.
+struct Opts {
+    server: str,
+    command: str,
+    url: str,
+    wait_for: Option<str>,
+    selector: Option<str>,
+    timeout_ms: Option<u64>,
+    spec: Option<str>,
+    script: Option<str>,
+    out: Option<str>,
+    width: Option<u64>,
+    height: Option<u64>,
+    full_page: bool,
+    json: bool,
+}
+
+fn default_opts() -> Opts {
+    Opts {
+        server: DEFAULT_SERVER,
+        command: "",
+        url: "",
+        wait_for: .None,
+        selector: .None,
+        timeout_ms: .None,
+        spec: .None,
+        script: .None,
+        out: .None,
+        width: .None,
+        height: .None,
+        full_page: false,
+        json: false,
+    }
+}
+
+fn server_from_env() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("BWEB_SERVER") {
+        .Some(v) => if v.is_empty() { DEFAULT_SERVER } else { v.trim() },
+        .None => DEFAULT_SERVER,
+    }
+}
+
+fn parse_number(flag: str, value: str) -> Result<u64, str> {
+    try {
+        .Ok(std.num.parse_u64(value)?)
+    } catch {
+        std.Malformed { .. } => .Err("$flag expects a number, got '$value'"),
+        std.Overflow { .. } => .Err("$flag value '$value' is too large"),
+    }
+}
+
+/// Parse arguments (without the program name: `std.os.args()[0]` is the first argument).
+fn parse_args(args: Vec<str>, env_server: str) -> Result<Opts, str> {
+    let o = default_opts()
+    if !env_server.is_empty() {
+        o.server = env_server.clone()
+    }
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--server" {
+            if i + 1 >= args.len() {
+                return .Err("--server needs a URL")
+            }
+            o.server = args[i + 1].clone()
+            i += 2
+        } else if a == "--wait-for" {
+            if i + 1 >= args.len() {
+                return .Err("--wait-for needs a selector")
+            }
+            o.wait_for = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "--selector" {
+            if i + 1 >= args.len() {
+                return .Err("--selector needs a selector")
+            }
+            o.selector = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "--timeout" {
+            if i + 1 >= args.len() {
+                return .Err("--timeout needs milliseconds")
+            }
+            match parse_number("--timeout", args[i + 1]) {
+                .Ok(v) => { o.timeout_ms = .Some(v) }
+                .Err(e) => { return .Err(e) }
+            }
+            i += 2
+        } else if a == "--spec" {
+            if i + 1 >= args.len() {
+                return .Err("--spec needs a JSON object")
+            }
+            o.spec = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "--script" {
+            if i + 1 >= args.len() {
+                return .Err("--script needs JavaScript")
+            }
+            o.script = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "-o" || a == "--output" {
+            if i + 1 >= args.len() {
+                return .Err("$a needs a file path")
+            }
+            o.out = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "--width" {
+            if i + 1 >= args.len() {
+                return .Err("--width needs a number")
+            }
+            match parse_number("--width", args[i + 1]) {
+                .Ok(v) => { o.width = .Some(v) }
+                .Err(e) => { return .Err(e) }
+            }
+            i += 2
+        } else if a == "--height" {
+            if i + 1 >= args.len() {
+                return .Err("--height needs a number")
+            }
+            match parse_number("--height", args[i + 1]) {
+                .Ok(v) => { o.height = .Some(v) }
+                .Err(e) => { return .Err(e) }
+            }
+            i += 2
+        } else if a == "--full-page" {
+            o.full_page = true
+            i += 1
+        } else if a == "--json" {
+            o.json = true
+            i += 1
+        } else if a == "--help" || a == "-h" {
+            o.command = "help"
+            i += 1
+        } else if a == "--version" || a == "-V" {
+            o.command = "version"
+            i += 1
+        } else if a.starts_with("--") {
+            return .Err("unknown option $a (try: bweb help)")
+        } else if o.command.is_empty() {
+            o.command = a
+            i += 1
+        } else if o.url.is_empty() {
+            o.url = a
+            i += 1
+        } else {
+            return .Err("unexpected argument '$a'")
+        }
+    }
+    .Ok(o)
+}
+
+/// POST `/v1/<endpoint>` and decode the JSON envelope; transport errors become messages.
+fn fetch(server: str, endpoint: str, req: PageReq) -> Result<Reply, str> needs { http.Client } {
+    try {
+        .Ok(call(server, endpoint, req)?)
+    } catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => .Err("cannot reach blood-browser at $server (start it: blood-browser serve --port 9223)"),
+        std.json.Bad { .. } => .Err("blood-browser returned an invalid JSON envelope"),
+    }
+}
+
+/// POST `/v1/<endpoint>` without `json: true` and return the raw binary body (screenshots).
+fn fetch_bytes(server: str, endpoint: str, req: PageReq) -> Result<Vec<u8>, str> needs { http.Client } {
+    let url = "${server}/v1/${endpoint}"
+    let request = http.ClientRequest.post(url)
+        .with_json_body(req_body_binary(req))
+        .with_timeout(http.ClientTimeout { total_ms: 120_000 })
+        .with_max_response_bytes(48 * 1024 * 1024)
+    let resp: http.ClientResponse = try {
+        http.Client.execute(request)?
+    } catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => { return .Err("cannot reach blood-browser at $server (start it: blood-browser serve --port 9223)") }
+    }
+    let status: u16 = resp.status
+    if status != 200 {
+        let body: str = resp.text() ?? ""
+        return .Err("blood-browser answered HTTP $status: $body")
+    }
+    .Ok(resp.bytes().to_vec())
+}
+
+fn get_health(server: str) -> Result<str, str> needs { http.Client } {
+    let request = http.ClientRequest.get("${server}/health")
+        .with_timeout(http.ClientTimeout { total_ms: 5_000 })
+    let resp: http.ClientResponse = try {
+        http.Client.execute(request)?
+    } catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => { return .Err("cannot reach blood-browser at $server") }
+    }
+    .Ok(resp.text() ?? "")
+}
+
+fn write_file(path: str, bytes: Vec<u8>) -> Result<(), str> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write(path, bytes)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err("cannot write $path"),
+    }
+}
+
+fn need_url(o: Opts) -> Result<str, str> {
+    if o.url.is_empty() {
+        return .Err("${o.command} needs a URL")
+    }
+    .Ok(o.url.clone())
+}
+
+fn content_request(o: Opts, url: str) -> PageReq {
+    let req = PageReq.url_only(url)
+    req.wait_for = o.wait_for.clone()
+    req.selector = o.selector.clone()
+    req.timeout_ms = o.timeout_ms
+    req
+}
+
+/// Run a non-MCP command; the string is what to print on stdout.
+fn run_command(o: Opts) -> Result<str, str> needs { http.Client, std.sys.Fs } {
+    if o.command == "help" {
+        return .Ok(USAGE)
+    }
+    if o.command == "version" {
+        return .Ok("bweb ${VERSION}\n")
+    }
+    if o.command == "doctor" {
+        match get_health(o.server) {
+            .Ok(body) => .Ok("blood-browser at ${o.server}: ${body.trim()}\n"),
+            .Err(e) => .Err(e),
+        }
+    } else if o.command == "md" || o.command == "text" || o.command == "html" {
+        let url: str = match need_url(o) {
+            .Ok(u) => u,
+            .Err(e) => { return .Err(e) }
+        }
+        let endpoint: str = if o.command == "md" { "markdown" } else if o.command == "text" { "text" } else { "html" }
+        match fetch(o.server, endpoint, content_request(o, url)) {
+            .Ok(r) => if !r.ok {
+                .Err("${r.error_code}: ${r.error_message}")
+            } else if o.json {
+                .Ok(r.raw)
+            } else {
+                .Ok(r.content)
+            },
+            .Err(e) => .Err(e),
+        }
+    } else if o.command == "links" || o.command == "meta" {
+        let url: str = match need_url(o) {
+            .Ok(u) => u,
+            .Err(e) => { return .Err(e) }
+        }
+        let endpoint: str = if o.command == "links" { "links" } else { "metadata" }
+        match fetch(o.server, endpoint, content_request(o, url)) {
+            .Ok(r) => if !r.ok {
+                .Err("${r.error_code}: ${r.error_message}")
+            } else if o.json {
+                .Ok(r.raw)
+            } else {
+                .Ok(r.data)
+            },
+            .Err(e) => .Err(e),
+        }
+    } else if o.command == "extract" {
+        let url: str = match need_url(o) {
+            .Ok(u) => u,
+            .Err(e) => { return .Err(e) }
+        }
+        let spec: str = match o.spec {
+            .Some(s) => s.clone(),
+            .None => { return .Err("extract needs --spec '{\"name\":\"css selector\"}'") }
+        }
+        let req = content_request(o, url)
+        req.spec = .Some(spec)
+        match fetch(o.server, "extract", req) {
+            .Ok(r) => if !r.ok {
+                .Err("${r.error_code}: ${r.error_message}")
+            } else if o.json {
+                .Ok(r.raw)
+            } else {
+                .Ok(r.data)
+            },
+            .Err(e) => .Err(e),
+        }
+    } else if o.command == "eval" {
+        let url: str = match need_url(o) {
+            .Ok(u) => u,
+            .Err(e) => { return .Err(e) }
+        }
+        let script: str = match o.script {
+            .Some(s) => s.clone(),
+            .None => { return .Err("eval needs --script 'JS'") }
+        }
+        let req = content_request(o, url)
+        req.script = .Some(script)
+        match fetch(o.server, "evaluate", req) {
+            .Ok(r) => if !r.ok {
+                .Err("${r.error_code}: ${r.error_message}")
+            } else if o.json {
+                .Ok(r.raw)
+            } else {
+                .Ok(r.data)
+            },
+            .Err(e) => .Err(e),
+        }
+    } else if o.command == "shot" {
+        let url: str = match need_url(o) {
+            .Ok(u) => u,
+            .Err(e) => { return .Err(e) }
+        }
+        let out: str = match o.out {
+            .Some(p) => p.clone(),
+            .None => { return .Err("shot needs -o FILE") }
+        }
+        let req = PageReq.url_only(url)
+        req.width = o.width
+        req.height = o.height
+        if o.full_page {
+            req.full_page = .Some(true)
+        }
+        match fetch_bytes(o.server, "screenshot", req) {
+            .Ok(bytes) => {
+                let len: u64 = bytes.len()
+                match write_file(out, bytes) {
+                    .Ok(_) => .Ok("wrote ${out} (${len} bytes)\n"),
+                    .Err(e) => .Err(e),
+                }
+            }
+            .Err(e) => .Err(e),
+        }
+    } else {
+        .Err("unknown command '${o.command}' (try: bweb help)")
+    }
+}
+
+fn emit(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        0u8
+    } catch {
+        std.sys.IoError { .. } => 1u8,
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+        tls.Unaudited,
+    } {
+        let args: Vec<str> = std.os.args()
+        let o: Opts = match parse_args(args, server_from_env()) {
+            .Ok(v) => v,
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("bweb: $msg")
+                return 2u8
+            }
+        }
+        if o.command.is_empty() {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2u8
+        }
+        if o.command == "mcp" {
+            return serve_mcp(o.server)
+        }
+        match run_command(o) {
+            .Ok(text) => emit(text),
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("bweb: $msg")
+                1u8
+            }
+        }
+    }
+}
+
+fn list_of(xs: [str]) -> Vec<str> {
+    xs.to_vec()
+}
+
+fn must_parse(args: Vec<str>) -> Opts {
+    match parse_args(args, "") {
+        .Ok(v) => v,
+        .Err(_) => default_opts(),
+    }
+}
+
+test "parse_args reads the command, url and flags" {
+    let args = list_of(["md", "example.com", "--selector", ".main", "--timeout", "5000", "--json"])
+    let o: Opts = must_parse(args)
+    assert o.command == "md"
+    assert o.url == "example.com"
+    assert o.selector == .Some(".main")
+    assert o.timeout_ms == .Some(5000)
+    assert o.json
+}
+
+test "parse_args rejects unknown options and missing values" {
+    assert parse_args(list_of(["--nope"]), "").is_err()
+    assert parse_args(list_of(["md", "example.com", "--timeout"]), "").is_err()
+    assert parse_args(list_of(["md", "example.com", "--timeout", "abc"]), "").is_err()
+    assert parse_args(list_of(["md", "a", "b"]), "").is_err()
+}
+
+test "parse_args defaults the server and honours --server" {
+    let a: Opts = must_parse(list_of(["links", "example.com"]))
+    assert a.server == DEFAULT_SERVER
+    let b: Opts = must_parse(list_of(["--server", "http://127.0.0.1:9999", "links", "example.com"]))
+    assert b.server == "http://127.0.0.1:9999"
+    assert b.command == "links"
+    assert b.url == "example.com"
+}
+
+test "run_command reports missing url and spec" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs } {
+        let o = default_opts()
+        o.command = "md"
+        assert run_command(o).is_err()
+        o.command = "extract"
+        o.url = "example.com"
+        assert run_command(o).is_err()
+    }
+}

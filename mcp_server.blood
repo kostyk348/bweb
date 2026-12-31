@@ -1,0 +1,181 @@
+/// bweb MCP server: exposes blood-browser page access as MCP tools over stdio.
+namespace bweb
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct PageArgs {
+    pub url: str,
+    @std.Json(omit_empty: true) pub wait_for: Option<str>,
+    @std.Json(omit_empty: true) pub selector: Option<str>,
+    @std.Json(omit_empty: true) pub timeout_ms: Option<u64>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct ExtractArgs {
+    pub url: str,
+    @std.Json(raw: true) pub spec: str,
+    @std.Json(omit_empty: true) pub wait_for: Option<str>,
+    @std.Json(omit_empty: true) pub selector: Option<str>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct EvalArgs {
+    pub url: str,
+    pub script: str,
+    @std.Json(omit_empty: true) pub wait_for: Option<str>,
+}
+
+const SCHEMA_PAGE: str = r#"{"type":"object","properties":{"url":{"type":"string","description":"Page URL (http || https)"},"wait_for":{"type":"string","description":"CSS selector to wait for after load"},"selector":{"type":"string","description":"Limit the output to this CSS selector"},"timeout_ms":{"type":"integer","description":"Render deadline in milliseconds"}},"required":["url"]}"#
+
+const SCHEMA_EXTRACT: str = r#"{"type":"object","properties":{"url":{"type":"string","description":"Page URL (http || https)"},"spec":{"type":"object","description":"Map of field name to CSS selector"},"wait_for":{"type":"string","description":"CSS selector to wait for after load"},"selector":{"type":"string","description":"Limit extraction to this CSS selector"}},"required":["url","spec"]}"#
+
+const SCHEMA_EVAL: str = r#"{"type":"object","properties":{"url":{"type":"string","description":"Page URL (http || https)"},"script":{"type":"string","description":"JavaScript expression evaluated on the page"},"wait_for":{"type":"string","description":"CSS selector to wait for after load"}},"required":["url","script"]}"#
+
+fn tool_list() -> Vec<mcp.Tool> fails { mcp.Error } {
+    let tools = Vec.new<mcp.Tool>()
+    tools.push(mcp.Tool.new(
+        "web_markdown",
+        "Fetch a page through blood-browser and return clean Markdown.",
+        mcp.Schema.parse(SCHEMA_PAGE)?,
+    ))
+    tools.push(mcp.Tool.new(
+        "web_text",
+        "Fetch a page through blood-browser and return plain text.",
+        mcp.Schema.parse(SCHEMA_PAGE)?,
+    ))
+    tools.push(mcp.Tool.new(
+        "web_links",
+        "Fetch a page through blood-browser and return its links as a JSON array.",
+        mcp.Schema.parse(SCHEMA_PAGE)?,
+    ))
+    tools.push(mcp.Tool.new(
+        "web_extract",
+        "Fetch a page through blood-browser and pull structured data with CSS selectors.",
+        mcp.Schema.parse(SCHEMA_EXTRACT)?,
+    ))
+    tools.push(mcp.Tool.new(
+        "web_eval",
+        "Fetch a page through blood-browser and evaluate a JavaScript expression on it.",
+        mcp.Schema.parse(SCHEMA_EVAL)?,
+    ))
+    tools
+}
+
+fn page_request(url: str, wait_for: Option<str>, selector: Option<str>, timeout_ms: Option<u64>) -> PageReq {
+    let req = PageReq.url_only(url)
+    req.wait_for = wait_for.clone()
+    req.selector = selector.clone()
+    req.timeout_ms = timeout_ms
+    req
+}
+
+fn result_content(r: Reply) -> mcp.Tool.Result {
+    if !r.ok {
+        mcp.Tool.Result.error("${r.error_code}: ${r.error_message}")
+    } else {
+        mcp.Tool.Result.text(r.content.clone())
+    }
+}
+
+fn result_data(r: Reply) -> mcp.Tool.Result {
+    if !r.ok {
+        mcp.Tool.Result.error("${r.error_code}: ${r.error_message}")
+    } else {
+        mcp.Tool.Result.text(r.data.clone())
+    }
+}
+
+fn decode_page(call: mcp.Tool.Call) -> Result<PageArgs, str> {
+    try {
+        .Ok(call.decode<PageArgs>()?)
+    } catch {
+        std.json.Bad { .. } => .Err("url (string) is required"),
+    }
+}
+
+fn decode_extract(call: mcp.Tool.Call) -> Result<ExtractArgs, str> {
+    try {
+        .Ok(call.decode<ExtractArgs>()?)
+    } catch {
+        std.json.Bad { .. } => .Err("url (string) and spec (object) are required"),
+    }
+}
+
+fn decode_eval(call: mcp.Tool.Call) -> Result<EvalArgs, str> {
+    try {
+        .Ok(call.decode<EvalArgs>()?)
+    } catch {
+        std.json.Bad { .. } => .Err("url (string) and script (string) are required"),
+    }
+}
+
+/// Answer one `tools/call` request.
+fn run_tool(server: str, call: mcp.Tool.Call) -> mcp.Tool.Result needs { http.Client } {
+    let name: str = call.name.clone()
+    if name == "web_markdown" || name == "web_text" || name == "web_links" {
+        let args: PageArgs = match decode_page(call) {
+            .Ok(a) => a,
+            .Err(msg) => { return mcp.Tool.Result.error("bad arguments for $name: $msg") }
+        }
+        let req = page_request(args.url, args.wait_for, args.selector, args.timeout_ms)
+        let endpoint: str = if name == "web_markdown" { "markdown" } else if name == "web_text" { "text" } else { "links" }
+        match fetch(server, endpoint, req) {
+            .Ok(r) => if name == "web_links" { result_data(r) } else { result_content(r) },
+            .Err(e) => mcp.Tool.Result.error(e),
+        }
+    } else if name == "web_extract" {
+        let args: ExtractArgs = match decode_extract(call) {
+            .Ok(a) => a,
+            .Err(msg) => { return mcp.Tool.Result.error("bad arguments for web_extract: $msg") }
+        }
+        let req = page_request(args.url, args.wait_for, args.selector, .None)
+        req.spec = .Some(args.spec)
+        match fetch(server, "extract", req) {
+            .Ok(r) => result_data(r),
+            .Err(e) => mcp.Tool.Result.error(e),
+        }
+    } else if name == "web_eval" {
+        let args: EvalArgs = match decode_eval(call) {
+            .Ok(a) => a,
+            .Err(msg) => { return mcp.Tool.Result.error("bad arguments for web_eval: $msg") }
+        }
+        let req = page_request(args.url, args.wait_for, .None, .None)
+        req.script = .Some(args.script)
+        match fetch(server, "evaluate", req) {
+            .Ok(r) => result_data(r),
+            .Err(e) => mcp.Tool.Result.error(e),
+        }
+    } else {
+        mcp.Tool.Result.error("unknown tool '$name'")
+    }
+}
+
+/// Run the stdio MCP loop until stdin closes; returns the process exit code.
+pub fn serve_mcp(server: str) -> u8 needs { std.sys.Stdio, http.Client } {
+    try {
+        let catalog: mcp.Catalog = mcp.Catalog.new(tools: tool_list()?)?
+        let session: mcp.Session = mcp.Session.new(mcp.Session.Config.new("bweb", VERSION.clone()), move catalog)?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            match move event {
+                .CallTool { call } => {
+                    let out: mcp.Tool.Result = run_tool(server, call)
+                    let _ = session.reply_tool(call.id, move out)
+                }
+                _ => ()
+            }
+        }
+        0u8
+    } catch {
+        mcp.Error { message, .. } => {
+            std.sys.Stdio.eprintln("bweb mcp: $message")
+            1u8
+        }
+        mcp.stdio.Error { message, .. } => {
+            std.sys.Stdio.eprintln("bweb mcp: $message")
+            1u8
+        }
+    }
+}

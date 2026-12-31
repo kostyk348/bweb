@@ -1,0 +1,220 @@
+/// bweb client: requests to a running blood-browser HTTP API (`/v1/*`, plain HTTP on loopback).
+namespace bweb
+
+/// Where the blood-browser page service listens by default (`blood-browser serve --port 9223`).
+pub const DEFAULT_SERVER: str = "http://127.0.0.1:9223"
+
+/// The subset of blood-browser's `Page` request the CLI and MCP tools set.
+pub struct PageReq {
+    pub url: str,
+    pub wait_for: Option<str>,
+    pub selector: Option<str>,
+    pub timeout_ms: Option<u64>,
+    pub script: Option<str>,
+    /// Raw JSON object text (an `extract` spec) inserted unquoted.
+    pub spec: Option<str>,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    pub full_page: Option<bool>,
+}
+
+/// A request with only the URL set.
+pub fn PageReq.url_only(url: str) -> PageReq {
+    PageReq {
+        url: url.clone(),
+        wait_for: .None,
+        selector: .None,
+        timeout_ms: .None,
+        script: .None,
+        spec: .None,
+        width: .None,
+        height: .None,
+        full_page: .None,
+    }
+}
+
+/// JSON body for `POST /v1/<endpoint>`: `url` + `json: true` plus the optional fields.
+pub fn req_body(r: PageReq) -> str {
+    req_body_parts(r, true)
+}
+
+/// JSON body without `json: true`, so the server answers with raw binary (PNG/PDF bytes).
+pub fn req_body_binary(r: PageReq) -> str {
+    req_body_parts(r, false)
+}
+
+fn req_body_parts(r: PageReq, envelope: bool) -> str {
+    let parts = Vec.new<str>()
+    parts.push("\"url\":${std.json.encode(r.url)}")
+    if envelope {
+        parts.push("\"json\":true")
+    }
+    if r.wait_for is .Some(v) {
+        parts.push("\"wait_for\":${std.json.encode(v)}")
+    }
+    if r.selector is .Some(v) {
+        parts.push("\"selector\":${std.json.encode(v)}")
+    }
+    if r.timeout_ms is .Some(v) {
+        parts.push("\"timeout_ms\":$v")
+    }
+    if r.script is .Some(v) {
+        parts.push("\"script\":${std.json.encode(v)}")
+    }
+    if r.spec is .Some(v) {
+        parts.push("\"spec\":$v")
+    }
+    if r.width is .Some(v) {
+        parts.push("\"width\":$v")
+    }
+    if r.height is .Some(v) {
+        parts.push("\"height\":$v")
+    }
+    if r.full_page is .Some(v) {
+        parts.push("\"full_page\":${if v { "true" } else { "false" }}")
+    }
+    let out = "{"
+    out.push(std.text.join(parts, ","))
+    out.push("}")
+    out
+}
+
+/// Decoded blood-browser JSON envelope.
+pub struct Reply {
+    pub ok: bool,
+    pub url: str,
+    pub status: u64,
+    pub title: str,
+    pub content_type: str,
+    pub content: str,
+    /// Raw JSON text of `.data` (empty when the endpoint returns `.content`).
+    pub data: str,
+    pub base64: str,
+    pub width: u64,
+    pub height: u64,
+    pub error_code: str,
+    pub error_message: str,
+    pub request_id: str,
+    /// The exact response body, for `--json`.
+    pub raw: str,
+}
+
+fn empty_reply(ok: bool) -> Reply {
+    Reply {
+        ok: ok,
+        url: "",
+        status: 0,
+        title: "",
+        content_type: "",
+        content: "",
+        data: "",
+        base64: "",
+        width: 0,
+        height: 0,
+        error_code: "",
+        error_message: "",
+        request_id: "",
+        raw: "",
+    }
+}
+
+/// Parse a JSON envelope (`{"error":{...}}` || the page result).
+pub fn parse_reply(body: str) -> Reply fails { std.json.Bad } {
+    let c = std.json.Cursor.new(body)
+    let request_id: str = c.opt_str("request_id")? ?? ""
+    let err_opt: Option<std.json.Cursor> = c.opt_field("error")?
+    if err_opt is .Some(e) {
+        let r = empty_reply(false)
+        r.error_code = e.opt_str("code")? ?? "error"
+        r.error_message = e.opt_str("message")? ?? ""
+        r.request_id = request_id
+        r.raw = body.clone()
+        return r
+    }
+    let data_opt: Option<std.json.Cursor> = c.opt_field("data")?
+    let data: str = if data_opt is .Some(d) {
+        std.text.from_utf8_slice(d.raw()?) ?? ""
+    } else {
+        ""
+    }
+    Reply {
+        ok: true,
+        url: c.opt_str("url")? ?? "",
+        status: c.opt_u64("status")? ?? 0,
+        title: c.opt_str("title")? ?? "",
+        content_type: c.opt_str("content_type")? ?? "",
+        content: c.opt_str("content")? ?? "",
+        data: data,
+        base64: c.opt_str("base64")? ?? "",
+        width: c.opt_u64("width")? ?? 0,
+        height: c.opt_u64("height")? ?? 0,
+        error_code: "",
+        error_message: "",
+        request_id: request_id,
+        raw: body.clone(),
+    }
+}
+
+/// POST `/v1/<endpoint>` and decode the envelope.
+pub fn call(server: str, endpoint: str, req: PageReq) -> Reply needs { http.Client } fails { http.ClientError, std.json.Bad } {
+    let url = "${server}/v1/${endpoint}"
+    let request = http.ClientRequest.post(url)
+        .with_json_body(req_body(req))
+        .with_timeout(http.ClientTimeout { total_ms: 120_000 })
+        .with_max_response_bytes(48 * 1024 * 1024)
+    let resp = http.Client.execute(request)?
+    let body = resp.text()?
+    parse_reply(body)?
+}
+
+test "req_body includes url, json=true and only set fields" {
+    let r = PageReq.url_only("https://example.com")
+    assert req_body(r) == "{\"url\":\"https://example.com\",\"json\":true}"
+    r.selector = .Some(".main")
+    r.timeout_ms = .Some(5000)
+    r.full_page = .Some(true)
+    assert req_body(r) == "{\"url\":\"https://example.com\",\"json\":true,\"selector\":\".main\",\"timeout_ms\":5000,\"full_page\":true}"
+}
+
+test "req_body_binary omits json=true" {
+    let r = PageReq.url_only("https://example.com")
+    assert req_body_binary(r) == "{\"url\":\"https://example.com\"}"
+}
+
+test "req_body escapes quotes in the url and keeps spec raw" {
+    let r = PageReq.url_only("https://example.com/?q=\"x\"")
+    r.spec = .Some("{\"about\":\"p\"}")
+    assert req_body(r) == "{\"url\":\"https://example.com/?q=\\\"x\\\"\",\"json\":true,\"spec\":{\"about\":\"p\"}}"
+}
+
+test "parse_reply reads a markdown envelope" {
+    let r = parse_reply("{\"url\":\"https://example.com/\",\"status\":200,\"title\":\"Example\",\"content_type\":\"text/markdown\",\"content\":\"# Hi\",\"request_id\":\"7\"}")?
+    assert r.ok
+    assert r.status == 200
+    assert r.title == "Example"
+    assert r.content == "# Hi"
+    assert r.data == ""
+    assert r.request_id == "7"
+}
+
+test "parse_reply reads a data envelope raw" {
+    let r = parse_reply("{\"url\":\"https://e/\",\"status\":200,\"title\":\"E\",\"content_type\":\"application/json\",\"data\":[{\"url\":\"https://e/a\",\"text\":\"A\"}],\"request_id\":\"9\"}")?
+    assert r.ok
+    assert r.data == "[{\"url\":\"https://e/a\",\"text\":\"A\"}]"
+}
+
+test "parse_reply reads an error envelope" {
+    let r = parse_reply("{\"error\":{\"code\":\"dns_failed\",\"message\":\"no address\"},\"request_id\":\"3\"}")?
+    assert !r.ok
+    assert r.error_code == "dns_failed"
+    assert r.error_message == "no address"
+    assert r.request_id == "3"
+}
+
+test "parse_reply reads a screenshot envelope" {
+    let r = parse_reply("{\"url\":\"https://e/\",\"status\":200,\"title\":\"E\",\"content_type\":\"image/png\",\"width\":320,\"height\":200,\"base64\":\"iVBOR\"}")?
+    assert r.ok
+    assert r.width == 320
+    assert r.height == 200
+    assert r.base64 == "iVBOR"
+}
