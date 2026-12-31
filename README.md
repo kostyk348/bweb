@@ -10,6 +10,12 @@
 
 `bweb` talks to a running `blood-browser serve` over plain loopback HTTP (`POST /v1/<endpoint>`) and gives agents and shell scripts the four things they actually need from a web page: Markdown, text, links, structured data — plus screenshots and JavaScript evaluation.
 
+## Demo
+
+<p align="center"><img src="docs/demo.svg" alt="bweb terminal demo" width="100%"></p>
+
+<p align="center"><img src="docs/flow.svg" alt="bweb pipeline" width="100%"></p>
+
 ## Why
 
 - **One binary, no runtime.** 2.3 MB native executable built from Blood 0.0.28; no Python, no Node, no browser download.
